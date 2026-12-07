@@ -22,8 +22,6 @@ on:
 
 permissions: {}
 
-
-
 concurrency:
   group: public-autoheater-release
   cancel-in-progress: false
@@ -31,6 +29,8 @@ concurrency:
 jobs:
   lint:
     if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
