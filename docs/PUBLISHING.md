@@ -34,3 +34,7 @@ The workflow verifies that both source runs succeeded, downloads their single no
 - The APK signature is checked for presence. A future production signing setup must preserve the signing certificate of any already-installed package before changing the build type.
 - The manifest is a publication contract for future updater work; the current Android app does not yet consume it.
 - Publishing does not install the APK or flash the ESP32. Those steps require explicit device-side testing.
+
+## Workflow checks
+
+Release publishing is exposed only through `workflow_dispatch`. Static validation of the release workflow is handled by the separate `Validate release workflow` Actions workflow on pushes and pull requests.
