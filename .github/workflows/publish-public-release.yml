@@ -32,6 +32,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Set up Android build tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: build-tools;35.0.0
+
       - name: Verify source access token
         env:
           SOURCE_REPOS_TOKEN: ${{ secrets.SOURCE_REPOS_TOKEN }}
@@ -103,13 +108,14 @@ jobs:
 
           APP_VERSION="$(aapt dump badging dist/Autoheater-Android.apk | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n1)"
           APP_ID="$(aapt dump badging dist/Autoheater-Android.apk | sed -n "s/package: name='\([^']*\)'.*/\1/p" | head -n1)"
+          [[ "$FIRMWARE_VERSION" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]]
           test -n "$APP_VERSION"
           test "$APP_ID" = "ru.autoheater.app.debug" || {
             echo "::error::Unexpected APK applicationId: $APP_ID"
             exit 1
           }
 
-          apksigner verify --print-certs dist/Autoheater-Android.apk > dist/apk-signature.txt
+          "$APKSIGNER" verify --print-certs dist/Autoheater-Android.apk > dist/apk-signature.txt
           grep -q "Signer #1 certificate SHA-256 digest:" dist/apk-signature.txt
 
           (cd dist && sha256sum -c autoheater-esp32.bin.sha256)
