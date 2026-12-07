@@ -31,4 +31,5 @@ jobs:
       - name: Install actionlint
         run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
       - name: Lint release workflows
-        run: "$(go env GOPATH)/bin/actionlint" .github/workflows/publish-public-release.yml .github/workflows/validate-release-workflow.yml
+        run: |
+          "$(go env GOPATH)/bin/actionlint" .github/workflows/publish-public-release.yml .github/workflows/validate-release-workflow.yml
