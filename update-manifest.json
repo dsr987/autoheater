@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "android": {
+    "version": "0.2.53",
+    "application_id": "ru.autoheater.app.debug",
+    "apk_url": "https://github.com/dsr987/autoheater/releases/download/autoheater-android-v0.2.53-fw-v0.0.10/Autoheater-Android.apk"
+  },
+  "firmware": {
+    "version": "0.0.10",
+    "target": "ESP32-C3",
+    "bin_url": "https://github.com/dsr987/autoheater/releases/download/autoheater-android-v0.2.53-fw-v0.0.10/autoheater-esp32.bin",
+    "sha256": "d0164f85d57a15d708a0b0091b46d905099f004ce10f0fdc93f0c6d4313fad1c"
+  }
+}
