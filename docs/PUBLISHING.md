@@ -6,8 +6,10 @@ The public repository receives release binaries from successful CI runs in the p
 
 Create a fine-grained GitHub token for the account that can read both private source repositories:
 
-- `dsr987/autoheater-android`: Contents (read-only) and Actions (read-only)
-- `dsr987/autoheater-esp32`: Contents (read-only) and Actions (read-only)
+- `dsr987/autoheater-android`: Actions (read-only)
+- `dsr987/autoheater-esp32`: Actions (read-only)
+
+GitHub grants Metadata (read-only) automatically. No Contents permission is required.
 
 Add the token to this public repository as an Actions secret named `SOURCE_REPOS_TOKEN`. Do not commit the token or put it in workflow inputs.
 
