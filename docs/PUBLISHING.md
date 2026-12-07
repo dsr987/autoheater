@@ -15,6 +15,10 @@ Add the token to this public repository as an Actions secret named `SOURCE_REPOS
 
 The workflow uses the public repository's built-in `GITHUB_TOKEN` to create a prerelease and update `update-manifest.json`.
 
+## Pull request validation
+
+Changes to this workflow and its publishing instructions trigger an automatic actionlint check. Pull request validation does not access source-repository secrets and cannot publish releases.
+
 ## Publishing a candidate
 
 1. Wait until the Android and firmware CI runs have completed successfully.
