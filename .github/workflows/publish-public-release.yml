@@ -133,10 +133,12 @@ jobs:
             exit 1
           }
 
-          echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
-          echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
-          echo "firmware_version=$FIRMWARE_VERSION" >> "$GITHUB_OUTPUT"
-          echo "firmware_sha256=$(sha256sum dist/autoheater-esp32.bin | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+          {
+            echo "app_version=$APP_VERSION"
+            echo "app_id=$APP_ID"
+            echo "firmware_version=$FIRMWARE_VERSION"
+            echo "firmware_sha256=$(sha256sum dist/autoheater-esp32.bin | awk '{print $1}')"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Prepare release manifest
         id: release
