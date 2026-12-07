@@ -1,0 +1,205 @@
+name: Publish public Autoheater release
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/publish-public-release.yml"
+      - "docs/PUBLISHING.md"
+  workflow_dispatch:
+    inputs:
+      android_run_id:
+        description: "Successful Android CI run ID (private source repository)"
+        required: true
+        type: string
+      firmware_run_id:
+        description: "Successful firmware CI run ID (private source repository)"
+        required: true
+        type: string
+      firmware_version:
+        description: "Firmware version contained in the selected firmware run"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: public-autoheater-release
+  cancel-in-progress: false
+
+jobs:
+  lint:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Install actionlint
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+      - name: Lint workflow
+        run: "$(go env GOPATH)/bin/actionlint" .github/workflows/publish-public-release.yml
+
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout public release repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Android build tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: build-tools;35.0.0
+
+      - name: Verify source access token
+        env:
+          SOURCE_REPOS_TOKEN: ${{ secrets.SOURCE_REPOS_TOKEN }}
+        run: |
+          test -n "$SOURCE_REPOS_TOKEN" || {
+            echo "::error::Add SOURCE_REPOS_TOKEN secret with read access to both private source repositories"
+            exit 1
+          }
+
+      - name: Verify source workflow runs and download artifacts
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_REPOS_TOKEN }}
+          ANDROID_RUN_ID: ${{ inputs.android_run_id }}
+          FIRMWARE_RUN_ID: ${{ inputs.firmware_run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          verify_run() {
+            local repo="$1"
+            local run_id="$2"
+            local conclusion
+            conclusion="$(gh run view "$run_id" --repo "$repo" --json conclusion --jq '.conclusion')"
+            test "$conclusion" = "success" || {
+              echo "::error::Run $run_id in $repo is not successful (conclusion=$conclusion)"
+              exit 1
+            }
+          }
+
+          download_single_artifact() {
+            local repo="$1"
+            local run_id="$2"
+            local destination="$3"
+            local artifact_name
+            local artifacts_json
+            artifacts_json="$(gh api "repos/$repo/actions/runs/$run_id/artifacts")"
+            artifact_name="$(jq -er '
+              [.artifacts[] | select(.expired == false) | .name]
+              | if length == 1 then .[0] else error("Expected exactly one non-expired artifact") end
+            ' <<< "$artifacts_json")"
+            mkdir -p "$destination"
+            gh run download "$run_id" --repo "$repo" --name "$artifact_name" --dir "$destination"
+          }
+
+          verify_run "dsr987/autoheater-android" "$ANDROID_RUN_ID"
+          verify_run "dsr987/autoheater-esp32" "$FIRMWARE_RUN_ID"
+          download_single_artifact "dsr987/autoheater-android" "$ANDROID_RUN_ID" incoming/android
+          download_single_artifact "dsr987/autoheater-esp32" "$FIRMWARE_RUN_ID" incoming/firmware
+
+      - name: Verify APK and firmware artifacts
+        id: artifacts
+        shell: bash
+        env:
+          FIRMWARE_VERSION: ${{ inputs.firmware_version }}
+        run: |
+          set -euo pipefail
+
+          APK="$(find incoming/android -type f -name '*.apk' -print -quit)"
+          BIN="$(find incoming/firmware -type f -name 'autoheater-esp32.bin' -print -quit)"
+          CHECKSUM="$(find incoming/firmware -type f -name 'autoheater-esp32.bin.sha256' -print -quit)"
+          test -n "$APK" && test -s "$APK"
+          test -n "$BIN" && test -s "$BIN"
+          test -n "$CHECKSUM" && test -s "$CHECKSUM"
+
+          mkdir -p dist
+          cp "$APK" dist/Autoheater-Android.apk
+          cp "$BIN" dist/autoheater-esp32.bin
+          cp "$CHECKSUM" dist/autoheater-esp32.bin.sha256
+
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          APP_VERSION="$("$AAPT" dump badging dist/Autoheater-Android.apk | sed -n "s/.*versionName='\\([^']*\\)'.*/\\1/p" | head -n1)"
+          APP_ID="$("$AAPT" dump badging dist/Autoheater-Android.apk | sed -n "s/package: name='\\([^']*\\)'.*/\\1/p" | head -n1)"
+          [[ "$FIRMWARE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -n "$APP_VERSION"
+          test "$APP_ID" = "ru.autoheater.app.debug" || {
+            echo "::error::Unexpected APK applicationId: $APP_ID"
+            exit 1
+          }
+
+          "$APKSIGNER" verify --print-certs dist/Autoheater-Android.apk > dist/apk-signature.txt
+          grep -q "Signer #1 certificate SHA-256 digest:" dist/apk-signature.txt
+
+          EXPECTED_SHA256="$(awk 'NR == 1 {print $1}' dist/autoheater-esp32.bin.sha256)"
+          ACTUAL_SHA256="$(sha256sum dist/autoheater-esp32.bin | awk '{print $1}')"
+          test "$EXPECTED_SHA256" = "$ACTUAL_SHA256" || {
+            echo "::error::Firmware SHA-256 checksum mismatch"
+            exit 1
+          }
+          BIN_SIZE="$(stat -c%s dist/autoheater-esp32.bin)"
+          test "$BIN_SIZE" -le $((0x140000)) || {
+            echo "::error::Firmware image exceeds the configured OTA slot"
+            exit 1
+          }
+
+          echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "app_id=$APP_ID" >> "$GITHUB_OUTPUT"
+          echo "firmware_version=$FIRMWARE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "firmware_sha256=$(sha256sum dist/autoheater-esp32.bin | awk '{print $1}')" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare release manifest
+        id: release
+        env:
+          APP_VERSION: ${{ steps.artifacts.outputs.app_version }}
+          FIRMWARE_VERSION: ${{ steps.artifacts.outputs.firmware_version }}
+          APP_ID: ${{ steps.artifacts.outputs.app_id }}
+          FIRMWARE_SHA256: ${{ steps.artifacts.outputs.firmware_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="autoheater-android-v${APP_VERSION}-fw-v${FIRMWARE_VERSION}"
+          RELEASE_BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}"
+          jq -n             --arg appVersion "$APP_VERSION"             --arg appId "$APP_ID"             --arg firmwareVersion "$FIRMWARE_VERSION"             --arg sha256 "$FIRMWARE_SHA256"             --arg apkUrl "$RELEASE_BASE/Autoheater-Android.apk"             --arg binUrl "$RELEASE_BASE/autoheater-esp32.bin"             '{
+              schema_version: 1,
+              android: { version: $appVersion, application_id: $appId, apk_url: $apkUrl },
+              firmware: { version: $firmwareVersion, target: "ESP32-C3", bin_url: $binUrl, sha256: $sha256 }
+            }' > dist/update-manifest.json
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          APP_VERSION: ${{ steps.artifacts.outputs.app_version }}
+          FIRMWARE_VERSION: ${{ steps.artifacts.outputs.firmware_version }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG"             dist/Autoheater-Android.apk             dist/autoheater-esp32.bin             dist/autoheater-esp32.bin.sha256             dist/update-manifest.json             --repo "$GITHUB_REPOSITORY"             --title "Autoheater Android $APP_VERSION / Firmware $FIRMWARE_VERSION"             --prerelease             --notes "Automated build artifacts from the private source repositories. Android package: ru.autoheater.app.debug. This is a prerelease; verify compatibility and back up configuration before installation."
+
+      - name: Update latest manifest
+        env:
+          APP_VERSION: ${{ steps.artifacts.outputs.app_version }}
+          FIRMWARE_VERSION: ${{ steps.artifacts.outputs.firmware_version }}
+          TAG: ${{ steps.release.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp dist/update-manifest.json update-manifest.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add update-manifest.json
+          git commit -m "chore: publish manifest for Android $APP_VERSION and firmware $FIRMWARE_VERSION"
+          git push
